@@ -6,7 +6,6 @@ use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
 use serde_json::{Error as SerdeJsonError, Value};
 use tokio::time::timeout;
-use tracing::{Level, debug};
 
 impl Client {
     /// Send a request to the specified `method` .  
@@ -49,7 +48,7 @@ impl Client {
             }
 
             return if let Some(result) = res.result {
-                debug!("deserialized request return value: {result:?}");
+                tracing::debug!("deserialized request return value: {result:?}");
                 Ok(serde_json::from_value(result)?)
             } else if let Some(error) = res.error {
                 Err(PaleError::RPC(error))
@@ -97,7 +96,7 @@ impl Client {
                 async move {
                     if msg.method == method {
                         if let Some(value) = msg.params.as_ref() {
-                            debug!("deserialized subscribe value: {value:?}");
+                            tracing::debug!("deserialized subscribe value: {value:?}");
                         }
                         Some(msg.params.map(|v| serde_json::from_value(v)))
                     } else {
