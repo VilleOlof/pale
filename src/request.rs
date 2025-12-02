@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Error as SerdeJsonError, Value};
 use tokio::time::timeout;
+use tracing::{Level, debug};
 
 impl Client {
     /// Send a request to the specified `method` .  
@@ -29,7 +30,7 @@ impl Client {
         }
 
         let request = RPCRequest::new(method.as_ref().to_string(), params, true);
-        let id = request.id.clone();
+        let id = request.id;
         self.channels.request.send(request)?;
 
         let start_time = std::time::Instant::now();
@@ -48,6 +49,7 @@ impl Client {
             }
 
             return if let Some(result) = res.result {
+                debug!("deserialized request return value: {result:?}");
                 Ok(serde_json::from_value(result)?)
             } else if let Some(error) = res.error {
                 Err(PaleError::RPC(error))
@@ -77,7 +79,7 @@ impl Client {
     pub async fn subscribe<T>(
         &self,
         method: impl AsRef<str>,
-    ) -> Result<impl tokio_stream::Stream<Item = Option<T>>>
+    ) -> Result<impl tokio_stream::Stream<Item = Option<std::result::Result<T, SerdeJsonError>>>>
     where
         T: DeserializeOwned,
     {
@@ -88,18 +90,16 @@ impl Client {
         let method = method.as_ref().to_string();
         let stream = tokio_stream::wrappers::BroadcastStream::new(self.channels.notis.subscribe());
         let filter = stream
-            .filter_map(move |msg| async move {
-                match msg {
-                    Ok(v) => Some(v),
-                    Err(_) => None,
-                }
-            })
+            .filter_map(move |msg| async move { msg.ok() })
             .take_while(|r| futures::future::ready(!r.is_closing()))
             .filter_map(move |msg| {
                 let method = method.clone();
                 async move {
                     if msg.method == method {
-                        Some(msg.params.map(|v| serde_json::from_value(v).unwrap()))
+                        if let Some(value) = msg.params.as_ref() {
+                            debug!("deserialized subscribe value: {value:?}");
+                        }
+                        Some(msg.params.map(|v| serde_json::from_value(v)))
                     } else {
                         None
                     }
